@@ -1,0 +1,15 @@
+Django>=5.1,<5.2
+djangorestframework>=3.15,<3.16
+djangorestframework-simplejwt>=5.4,<5.5
+django-filter>=24.3,<25.0
+django-cors-headers>=4.6,<5.0
+drf-spectacular>=0.28,<0.29
+dj-database-url>=2.3,<3.0
+psycopg[binary]>=3.2,<3.3
+python-dotenv>=1.0,<2.0
+
+# Dev / QA
+pytest>=8.3,<9.0
+pytest-django>=4.9,<5.0
+ruff>=0.8,<0.10
+black>=24.10,<25.0
