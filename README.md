@@ -70,3 +70,10 @@ docker compose exec backend pytest
 # Frontend checks
 docker compose exec frontend npm run lint
 ```
+
+## Stock Movement Permissions Assumption
+
+- **All authenticated company members** (`ADMIN`, `MANAGER`, `STAFF`) can read `/api/v1/stock-levels/` and `/api/v1/movements/`.
+- **`STAFF`** can record operational day-to-day movements (`PURCHASE_IN`, `SALE_OUT`, `RETURN`).
+- **`MANAGER` and `ADMIN`** are required to record `TRANSFER` and `ADJUSTMENT` movements because warehouse transfers and manual inventory adjustments carry higher shrinkage/audit risk.
+
