@@ -163,4 +163,6 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Multi-tenant inventory & warehouse management API.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SECURITY": [{"jwtAuth": []}],
 }

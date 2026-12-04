@@ -1,6 +1,7 @@
 """Consistent API error envelope: {"error": {"code", "message", "details"}}."""
 
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
+from django.db.models import ProtectedError
 from django.http import Http404
 from rest_framework import exceptions, status
 from rest_framework.response import Response
@@ -39,6 +40,17 @@ def custom_exception_handler(exc, context) -> Response | None:
         exc = exceptions.NotFound()
     elif isinstance(exc, DjangoPermissionDenied):
         exc = exceptions.PermissionDenied()
+    elif isinstance(exc, ProtectedError):
+        return Response(
+            {
+                "error": {
+                    "code": "conflict",
+                    "message": "Cannot delete this record because it is referenced by other items.",
+                    "details": None,
+                }
+            },
+            status=status.HTTP_409_CONFLICT,
+        )
 
     response = drf_exception_handler(exc, context)
     if response is None:
