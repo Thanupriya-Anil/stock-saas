@@ -74,9 +74,17 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
-# Prefer DATABASE_URL (used in Docker and production). Fall back to SQLite only when
-# no Postgres environment config is provided so local tests can run without Docker.
-if os.environ.get("DATABASE_URL"):
+# Prefer DATABASE_URL (used in Docker and production). Allow DJANGO_USE_SQLITE=1
+# for local test/dev runs when Postgres is unavailable, or fall back to SQLite
+# when no Postgres environment config is provided.
+if os.environ.get("DJANGO_USE_SQLITE", "").lower() in ("1", "true", "yes"):
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
+elif os.environ.get("DATABASE_URL"):
     DATABASES = {
         "default": dj_database_url.parse(
             os.environ["DATABASE_URL"],

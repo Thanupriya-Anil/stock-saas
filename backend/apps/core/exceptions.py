@@ -52,7 +52,11 @@ def custom_exception_handler(exc, context) -> Response | None:
         details = response.data
     else:
         message = _extract_message(response.data)
-        details = response.data if isinstance(response.data, dict) and "detail" not in response.data else None
+        details = (
+            response.data
+            if isinstance(response.data, dict) and "detail" not in response.data
+            else None
+        )
 
     response.data = {
         "error": {
