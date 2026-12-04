@@ -5,10 +5,13 @@ StockLevel and StockMovement ledger models are intentionally deferred to Phase 4
 
 from decimal import Decimal
 
+from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models import Q
 
-from apps.core.models import TenantModel
+from apps.core.models import TenantModel, TenantQuerySet
+from apps.inventory.exceptions import ImmutableLedgerError
 
 
 class Category(TenantModel):
@@ -108,3 +111,140 @@ class Supplier(TenantModel):
 
     def __str__(self) -> str:
         return self.name
+
+
+class StockLevel(TenantModel):
+    """Denormalized current on-hand quantity and weighted average cost per product & warehouse.
+
+    NOTE: No CHECK (quantity >= 0) constraint at the DB level because negative stock
+    is controlled per-tenant via Company.allow_negative_stock.
+    """
+
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.PROTECT,
+        related_name="stock_levels",
+    )
+    warehouse = models.ForeignKey(
+        Warehouse,
+        on_delete=models.PROTECT,
+        related_name="stock_levels",
+    )
+    quantity = models.DecimalField(
+        max_digits=14,
+        decimal_places=3,
+        default=Decimal("0.000"),
+    )
+    avg_cost = models.DecimalField(
+        max_digits=14,
+        decimal_places=4,
+        default=Decimal("0.0000"),
+    )
+
+    class Meta:
+        ordering = ["product__sku", "warehouse__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "product", "warehouse"],
+                name="uniq_stocklevel_company_product_warehouse",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.product_id}@{self.warehouse_id}: {self.quantity}"
+
+
+class ImmutableMovementQuerySet(TenantQuerySet):
+    """Blocks bulk update/delete on StockMovement so the ledger stays append-only."""
+
+    def update(self, **kwargs):
+        raise ImmutableLedgerError("StockMovement records are immutable and cannot be updated.")
+
+    def delete(self):
+        raise ImmutableLedgerError("StockMovement records are immutable and cannot be deleted.")
+
+
+class StockMovement(TenantModel):
+    """Immutable append-only ledger of every stock movement."""
+
+    class MovementType(models.TextChoices):
+        PURCHASE_IN = "PURCHASE_IN", "Purchase In"
+        SALE_OUT = "SALE_OUT", "Sale Out"
+        TRANSFER = "TRANSFER", "Transfer"
+        ADJUSTMENT = "ADJUSTMENT", "Adjustment"
+        RETURN = "RETURN", "Return"
+
+    type = models.CharField(max_length=20, choices=MovementType.choices)
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.PROTECT,
+        related_name="stock_movements",
+    )
+    from_warehouse = models.ForeignKey(
+        Warehouse,
+        on_delete=models.PROTECT,
+        related_name="outgoing_movements",
+        null=True,
+        blank=True,
+    )
+    to_warehouse = models.ForeignKey(
+        Warehouse,
+        on_delete=models.PROTECT,
+        related_name="incoming_movements",
+        null=True,
+        blank=True,
+    )
+    quantity = models.DecimalField(
+        max_digits=14,
+        decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    unit_cost = models.DecimalField(
+        max_digits=14,
+        decimal_places=4,
+        default=Decimal("0.0000"),
+        validators=[MinValueValidator(Decimal("0.0000"))],
+    )
+    reference_no = models.CharField(max_length=100, blank=True, default="")
+    note = models.TextField(blank=True, default="")
+    supplier = models.ForeignKey(
+        Supplier,
+        on_delete=models.PROTECT,
+        related_name="stock_movements",
+        null=True,
+        blank=True,
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="stock_movements",
+    )
+
+    objects = ImmutableMovementQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["company", "created_at"], name="idx_movement_company_created"),
+            models.Index(fields=["company", "product"], name="idx_movement_company_product"),
+            models.Index(fields=["company", "type"], name="idx_movement_company_type"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(quantity__gt=Decimal("0.000")),
+                name="chk_stockmovement_quantity_gt_0",
+            )
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding or self.pk is not None:
+            raise ImmutableLedgerError(
+                "StockMovement records are immutable and cannot be modified."
+            )
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableLedgerError("StockMovement records are immutable and cannot be deleted.")
+
+    def __str__(self) -> str:
+        return f"{self.type} {self.quantity} x {self.product_id}"
