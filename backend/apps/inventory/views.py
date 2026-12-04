@@ -4,6 +4,7 @@ from rest_framework import permissions
 
 from apps.core.permissions import IsManagerOrReadOnlyForStaff
 from apps.core.views import TenantViewSet
+from apps.inventory.filters import ProductFilter
 from apps.inventory.models import Category, Product, Supplier, Warehouse
 from apps.inventory.serializers import (
     CategorySerializer,
@@ -26,7 +27,7 @@ class ProductViewSet(TenantViewSet):
     queryset = Product.objects.select_related("category").all()
     serializer_class = ProductSerializer
     permission_classes = [permissions.IsAuthenticated, IsManagerOrReadOnlyForStaff]
-    filterset_fields = ["category", "is_active"]
+    filterset_class = ProductFilter
     search_fields = ["sku", "name", "barcode"]
     ordering_fields = [
         "sku",
