@@ -6,7 +6,18 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 
-class TenantViewSet(viewsets.ModelViewSet):
+class TenantMixin:
+    """Shared helper to resolve and enforce the caller's single Company."""
+
+    def get_company(self):
+        user = getattr(self.request, "user", None)
+        company = getattr(user, "company", None) if user and user.is_authenticated else None
+        if company is None:
+            raise PermissionDenied("User is not associated with a company.")
+        return company
+
+
+class TenantViewSet(TenantMixin, viewsets.ModelViewSet):
     """Base ModelViewSet enforcing strict single-company tenant isolation.
 
     1. `get_queryset()` filters every query (list, retrieve, update, destroy)
@@ -16,13 +27,6 @@ class TenantViewSet(viewsets.ModelViewSet):
     2. `perform_create()` injects `company=request.user.company` server-side
        so clients never supply or spoof `company` in request payloads.
     """
-
-    def get_company(self):
-        user = getattr(self.request, "user", None)
-        company = getattr(user, "company", None) if user and user.is_authenticated else None
-        if company is None:
-            raise PermissionDenied("User is not associated with a company.")
-        return company
 
     def get_queryset(self):
         queryset = super().get_queryset()
