@@ -77,3 +77,25 @@ docker compose exec frontend npm run lint
 - **`STAFF`** can record operational day-to-day movements (`PURCHASE_IN`, `SALE_OUT`, `RETURN`).
 - **`MANAGER` and `ADMIN`** are required to record `TRANSFER` and `ADJUSTMENT` movements because warehouse transfers and manual inventory adjustments carry higher shrinkage/audit risk.
 
+## Demo Data & Credentials
+
+Seed two isolated demo companies (**Acme Traders** with 30 products and 150 movements over 45 days, and **Globex Supplies** with 3 products) via `record_movement()`:
+
+```bash
+docker compose exec backend python manage.py seed_demo
+```
+
+Pass `--reset` to remove and re-seed only the two demo tenants:
+
+```bash
+docker compose exec backend python manage.py seed_demo --reset
+```
+
+| Company | Role | Email | Password |
+| :--- | :--- | :--- | :--- |
+| Acme Traders | Admin | `admin@acme.test` | `DemoPass123!` |
+| Acme Traders | Manager | `manager@acme.test` | `DemoPass123!` |
+| Acme Traders | Staff | `staff@acme.test` | `DemoPass123!` |
+| Globex Supplies | Admin | `admin@globex.test` | `DemoPass123!` |
+
+
