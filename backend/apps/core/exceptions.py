@@ -7,6 +7,8 @@ from rest_framework import exceptions, status
 from rest_framework.response import Response
 from rest_framework.views import exception_handler as drf_exception_handler
 
+from apps.inventory.exceptions import InsufficientStockError
+
 STATUS_CODE_MAP = {
     status.HTTP_400_BAD_REQUEST: "validation_error",
     status.HTTP_401_UNAUTHORIZED: "authentication_error",
@@ -47,6 +49,20 @@ def custom_exception_handler(exc, context) -> Response | None:
                     "code": "conflict",
                     "message": "Cannot delete this record because it is referenced by other items.",
                     "details": None,
+                }
+            },
+            status=status.HTTP_409_CONFLICT,
+        )
+    elif isinstance(exc, InsufficientStockError):
+        return Response(
+            {
+                "error": {
+                    "code": "insufficient_stock",
+                    "message": str(exc),
+                    "details": {
+                        "available": str(exc.available),
+                        "requested": str(exc.requested),
+                    },
                 }
             },
             status=status.HTTP_409_CONFLICT,
