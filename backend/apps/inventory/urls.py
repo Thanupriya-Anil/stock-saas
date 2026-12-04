@@ -1,7 +1,7 @@
 """URL routing for inventory resources under /api/v1/."""
 
 from django.urls import include, path
-from rest_framework.routers import DefaultRouter
+from rest_framework.routers import SimpleRouter
 
 from apps.inventory.views import (
     CategoryViewSet,
@@ -10,7 +10,7 @@ from apps.inventory.views import (
     WarehouseViewSet,
 )
 
-router = DefaultRouter()
+router = SimpleRouter()
 router.register("categories", CategoryViewSet, basename="category")
 router.register("products", ProductViewSet, basename="product")
 router.register("warehouses", WarehouseViewSet, basename="warehouse")

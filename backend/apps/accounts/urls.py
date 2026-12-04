@@ -1,7 +1,7 @@
 """URL routes for accounts: auth, invitations, and tenant users."""
 
 from django.urls import include, path
-from rest_framework.routers import DefaultRouter
+from rest_framework.routers import SimpleRouter
 
 from apps.accounts.views import (
     AcceptInviteView,
@@ -14,7 +14,7 @@ from apps.accounts.views import (
     UserViewSet,
 )
 
-router = DefaultRouter()
+router = SimpleRouter()
 router.register("invitations", InvitationViewSet, basename="invitation")
 router.register("users", UserViewSet, basename="user")
 
