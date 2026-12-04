@@ -1,10 +1,15 @@
 """Phase 3 tests: inventory CRUD, tenant 404 isolation, FK scoping, SKU uniqueness, RBAC, OpenAPI."""
 
+from decimal import Decimal
+
 import pytest
+from django.db import models
+from rest_framework import serializers
 from rest_framework.test import APIClient
 
 from apps.accounts.models import Company, User
 from apps.inventory.models import Category, Product, Supplier, Warehouse
+from apps.inventory.serializers import ProductSerializer
 
 
 def _user(company: Company, email: str, role: str) -> User:
@@ -37,10 +42,18 @@ def two_tenants(db):
     cat_b = Category.objects.create(company=company_b, name="Fasteners")
 
     prod_a = Product.objects.create(
-        company=company_a, sku="BOLT-01", name="Hex Bolt", category=cat_a, cost_price="1.50"
+        company=company_a,
+        sku="BOLT-01",
+        name="Hex Bolt",
+        category=cat_a,
+        cost_price=Decimal("1.50"),
     )
     prod_b = Product.objects.create(
-        company=company_b, sku="BOLT-01", name="Beta Bolt", category=cat_b, cost_price="2.00"
+        company=company_b,
+        sku="BOLT-01",
+        name="Beta Bolt",
+        category=cat_b,
+        cost_price=Decimal("2.00"),
     )
 
     wh_a = Warehouse.objects.create(company=company_a, name="Main Hub", code="MH1")
@@ -259,11 +272,84 @@ def test_filtering_search_ordering_protected_delete_and_openapi_jwt_scheme(two_t
     assert set(del_cat.json()["error"].keys()) == {"code", "message", "details"}
     assert del_cat.json()["error"]["code"] == "conflict"
 
-    # OpenAPI schema exposes JWT Bearer auth and Swagger UI loads cleanly.
+    # OpenAPI schema exposes JWT Bearer auth and lists all SimpleRouter endpoints.
     anon = APIClient()
     schema_res = anon.get("/api/schema/?format=json")
     assert schema_res.status_code == 200
     schema = schema_res.json()
     assert "jwtAuth" in schema["components"]["securitySchemes"]
     assert schema["components"]["securitySchemes"]["jwtAuth"]["scheme"] == "bearer"
+    for expected_path in (
+        "/api/v1/categories/",
+        "/api/v1/products/",
+        "/api/v1/warehouses/",
+        "/api/v1/suppliers/",
+        "/api/v1/users/",
+        "/api/v1/invitations/",
+    ):
+        assert expected_path in schema["paths"]
     assert anon.get("/api/docs/").status_code == 200
+
+
+@pytest.mark.django_db
+def test_product_category_filter_blocks_cross_tenant_enumeration(two_tenants):
+    client_b = _client(two_tenants["mgr_b"])
+    cat_a = two_tenants["cat_a"]
+    cat_b = two_tenants["cat_b"]
+
+    res_other = client_b.get(f"/api/v1/products/?category={cat_a.id}")
+    res_missing = client_b.get("/api/v1/products/?category=999999")
+
+    assert res_other.status_code == 400
+    assert res_missing.status_code == 400
+    assert res_other.json() == res_missing.json()
+    assert res_other.json()["error"]["code"] == "validation_error"
+
+    res_own = client_b.get(f"/api/v1/products/?category={cat_b.id}")
+    assert res_own.status_code == 200
+    assert [item["id"] for item in res_own.json()["results"]] == [two_tenants["prod_b"].id]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "field,bad_value",
+    [
+        ("cost_price", "-0.01"),
+        ("selling_price", "-1.00"),
+        ("reorder_level", -1),
+    ],
+)
+def test_negative_price_and_reorder_level_rejected_on_create_and_update(
+    two_tenants, field, bad_value
+):
+    client_a = _client(two_tenants["mgr_a"])
+    prod_a = two_tenants["prod_a"]
+    prod_a.refresh_from_db()
+
+    assert isinstance(Product._meta.get_field("cost_price"), models.DecimalField)
+    assert isinstance(Product._meta.get_field("selling_price"), models.DecimalField)
+    assert isinstance(ProductSerializer().fields["cost_price"], serializers.DecimalField)
+    assert isinstance(ProductSerializer().fields["selling_price"], serializers.DecimalField)
+    assert isinstance(prod_a.cost_price, Decimal)
+    assert isinstance(prod_a.selling_price, Decimal)
+
+    create_payload = {
+        "sku": "NEG-CHECK-1",
+        "name": "Negative Check",
+        field: bad_value,
+    }
+    create_res = client_a.post("/api/v1/products/", create_payload, format="json")
+    assert create_res.status_code == 400
+    create_err = create_res.json()["error"]
+    assert create_err["code"] == "validation_error"
+    assert field in create_err["details"]
+
+    patch_res = client_a.patch(
+        f"/api/v1/products/{prod_a.id}/",
+        {field: bad_value},
+        format="json",
+    )
+    assert patch_res.status_code == 400
+    patch_err = patch_res.json()["error"]
+    assert patch_err["code"] == "validation_error"
+    assert field in patch_err["details"]
