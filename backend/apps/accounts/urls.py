@@ -5,6 +5,7 @@ from rest_framework.routers import DefaultRouter
 
 from apps.accounts.views import (
     AcceptInviteView,
+    CompanySettingsView,
     InvitationViewSet,
     LoginView,
     MeView,
@@ -23,5 +24,6 @@ urlpatterns = [
     path("auth/refresh/", RefreshView.as_view(), name="auth-refresh"),
     path("auth/accept-invite/", AcceptInviteView.as_view(), name="auth-accept-invite"),
     path("auth/me/", MeView.as_view(), name="auth-me"),
+    path("company/settings/", CompanySettingsView.as_view(), name="company-settings"),
     path("", include(router.urls)),
 ]

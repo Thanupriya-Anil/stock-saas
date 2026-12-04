@@ -1,9 +1,9 @@
 """API views for signup, JWT auth, invitations, and tenant user management."""
 
 from django.db import transaction
-from rest_framework import permissions, status
+from rest_framework import generics, permissions, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed, ValidationError
+from rest_framework.exceptions import MethodNotAllowed, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -12,7 +12,9 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from apps.accounts.models import Invitation, User
 from apps.accounts.serializers import (
     AcceptInviteSerializer,
+    CompanySettingsSerializer,
     CustomTokenObtainPairSerializer,
+    CustomTokenRefreshSerializer,
     InvitationSerializer,
     SignupSerializer,
     UserSerializer,
@@ -56,7 +58,9 @@ class LoginView(TokenObtainPairView):
 
 
 class RefreshView(TokenRefreshView):
-    """Refresh an access JWT using a valid refresh token."""
+    """Refresh an access JWT using a valid refresh token (blocks deactivated users)."""
+
+    serializer_class = CustomTokenRefreshSerializer
 
 
 class AcceptInviteView(APIView):
@@ -88,6 +92,20 @@ class MeView(APIView):
 
     def get(self, request):
         return Response(UserSerializer(request.user).data, status=status.HTTP_200_OK)
+
+
+class CompanySettingsView(generics.RetrieveUpdateAPIView):
+    """Admin-only, tenant-scoped endpoint to read and update company settings."""
+
+    serializer_class = CompanySettingsSerializer
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+    http_method_names = ["get", "patch", "head", "options"]
+
+    def get_object(self):
+        company = getattr(self.request.user, "company", None)
+        if company is None:
+            raise PermissionDenied("User is not associated with a company.")
+        return company
 
 
 class InvitationViewSet(TenantViewSet):
