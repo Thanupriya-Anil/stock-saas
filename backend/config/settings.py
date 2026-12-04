@@ -4,7 +4,6 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
-import dj_database_url
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -74,22 +73,15 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
-# Prefer DATABASE_URL (used in Docker and production). Allow DJANGO_USE_SQLITE=1
-# for local test/dev runs when Postgres is unavailable, or fall back to SQLite
-# when no Postgres environment config is provided.
+# Single source of truth for DB config: POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD,
+# POSTGRES_HOST, and POSTGRES_PORT (matching the postgres service in docker-compose.yml).
+# Allow DJANGO_USE_SQLITE=1 for local test runs without Docker/Postgres.
 if os.environ.get("DJANGO_USE_SQLITE", "").lower() in ("1", "true", "yes"):
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": BASE_DIR / "db.sqlite3",
         }
-    }
-elif os.environ.get("DATABASE_URL"):
-    DATABASES = {
-        "default": dj_database_url.parse(
-            os.environ["DATABASE_URL"],
-            conn_max_age=600,
-        )
     }
 elif os.environ.get("POSTGRES_HOST"):
     DATABASES = {
@@ -100,6 +92,7 @@ elif os.environ.get("POSTGRES_HOST"):
             "PASSWORD": os.environ.get("POSTGRES_PASSWORD", ""),
             "HOST": os.environ["POSTGRES_HOST"],
             "PORT": os.environ.get("POSTGRES_PORT", "5432"),
+            "CONN_MAX_AGE": 600,
         }
     }
 else:
