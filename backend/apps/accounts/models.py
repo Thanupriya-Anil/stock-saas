@@ -1,8 +1,10 @@
-"""Accounts models: Company (tenant root) and custom User with single-company RBAC."""
+"""Accounts models: Company, custom User, and tenant-scoped Invitation."""
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
 from django.utils import timezone
+
+from apps.core.models import TenantModel
 
 
 class Company(models.Model):
@@ -79,3 +81,26 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self) -> str:
         return f"{self.email} ({self.role})"
+
+
+class Invitation(TenantModel):
+    """Single-use, expiring invitation linking a future user to one Company."""
+
+    email = models.EmailField()
+    role = models.CharField(max_length=20, choices=User.Role.choices, default=User.Role.STAFF)
+    token = models.CharField(max_length=128, unique=True, db_index=True)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    invited_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sent_invitations",
+    )
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"Invite {self.email} ({self.role}) -> {self.company_id}"
