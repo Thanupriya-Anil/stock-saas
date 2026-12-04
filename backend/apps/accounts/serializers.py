@@ -5,12 +5,13 @@ import secrets
 from datetime import timedelta
 
 from django.contrib.auth.password_validation import validate_password
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import Company, Invitation, User
@@ -33,6 +34,45 @@ class CompanySummarySerializer(serializers.ModelSerializer):
         model = Company
         fields = ("id", "name", "slug", "allow_negative_stock", "currency")
         read_only_fields = fields
+
+
+class CompanySettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Company
+        fields = ("id", "name", "slug", "currency", "allow_negative_stock")
+        read_only_fields = ("id", "name", "slug", "currency")
+
+    @transaction.atomic
+    def update(self, instance: Company, validated_data):
+        actor = self.context["request"].user
+        old_allow_negative = instance.allow_negative_stock
+        company = super().update(instance, validated_data)
+        if old_allow_negative != company.allow_negative_stock:
+            record_audit_log(
+                company=company,
+                actor=actor,
+                action="COMPANY_SETTINGS_UPDATED",
+                entity_type="Company",
+                entity_id=company.id,
+                changes={
+                    "allow_negative_stock": {
+                        "from": old_allow_negative,
+                        "to": company.allow_negative_stock,
+                    }
+                },
+            )
+        return company
+
+
+def _create_user_or_validation_error(**kwargs) -> User:
+    try:
+        # Savepoint ensures an IntegrityError does not poison the outer atomic block.
+        with transaction.atomic():
+            return User.objects.create_user(**kwargs)
+    except IntegrityError as exc:
+        raise serializers.ValidationError(
+            {"email": ["An account with this email already exists."]}
+        ) from exc
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -67,7 +107,7 @@ class SignupSerializer(serializers.Serializer):
             name=company_name,
             slug=_build_unique_company_slug(company_name),
         )
-        user = User.objects.create_user(
+        user = _create_user_or_validation_error(
             email=validated_data["email"],
             password=validated_data["password"],
             full_name=validated_data["full_name"].strip(),
@@ -93,6 +133,18 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             raise AuthenticationFailed("User is not associated with a company.")
         data["user"] = UserSerializer(self.user).data
         return data
+
+
+class CustomTokenRefreshSerializer(TokenRefreshSerializer):
+    """Reject refresh tokens belonging to deactivated or tenantless users."""
+
+    def validate(self, attrs):
+        refresh = self.token_class(attrs["refresh"])
+        user_id = refresh.get(api_settings.USER_ID_CLAIM)
+        user = User.objects.filter(id=user_id).first() if user_id is not None else None
+        if user is None or not user.is_active or user.company_id is None:
+            raise AuthenticationFailed("User account is inactive or disabled.")
+        return super().validate(attrs)
 
 
 def build_tokens_for_user(user: User) -> dict[str, str]:
@@ -179,7 +231,7 @@ class AcceptInviteSerializer(serializers.Serializer):
         raw_name = (self.validated_data.get("full_name") or "").strip()
         full_name = raw_name or invite.email.split("@", 1)[0]
 
-        user = User.objects.create_user(
+        user = _create_user_or_validation_error(
             email=invite.email,
             password=self.validated_data["password"],
             full_name=full_name,
@@ -221,7 +273,8 @@ def ensure_company_retains_admin(user: User, *, new_role: str, new_is_active: bo
 class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ("role", "is_active", "full_name")
+        # Only role and is_active are editable; company can never be reassigned via PATCH.
+        fields = ("role", "is_active")
 
     def validate(self, attrs):
         actor = self.context["request"].user

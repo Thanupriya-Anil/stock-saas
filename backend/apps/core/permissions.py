@@ -1,6 +1,6 @@
 """Role-based access control (RBAC) permissions for tenant endpoints."""
 
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from apps.accounts.models import User
 
@@ -43,3 +43,17 @@ class IsStaffOrAbove(BasePermission):
             request,
             (User.Role.ADMIN, User.Role.MANAGER, User.Role.STAFF),
         )
+
+
+class IsManagerOrReadOnlyForStaff(BasePermission):
+    """Staff can read; only Manager or Admin can create, edit, or delete."""
+
+    message = "Manager or Admin role is required to modify this resource."
+
+    def has_permission(self, request, view) -> bool:
+        if request.method in SAFE_METHODS:
+            return _user_has_role(
+                request,
+                (User.Role.ADMIN, User.Role.MANAGER, User.Role.STAFF),
+            )
+        return _user_has_role(request, (User.Role.ADMIN, User.Role.MANAGER))

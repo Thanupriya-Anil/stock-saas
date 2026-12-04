@@ -310,3 +310,164 @@ def test_auth_endpoints_enforce_scoped_rate_throttle(settings):
             assert throttled.json()["error"]["code"] == "rate_limited"
         finally:
             ScopedRateThrottle.THROTTLE_RATES = original_rates
+
+
+@pytest.mark.django_db
+def test_deactivated_user_cannot_login_or_refresh():
+    company = Company.objects.create(name="Lockout Co", slug="lockout-co")
+    user = _create_tenant_user(company=company, email="user@lockout.test", role=User.Role.STAFF)
+
+    anon = APIClient()
+    login_res = anon.post(
+        "/api/v1/auth/login/",
+        {"email": "user@lockout.test", "password": "Str0ngPass!23"},
+        format="json",
+    )
+    assert login_res.status_code == 200
+    refresh_token = login_res.json()["refresh"]
+
+    user.is_active = False
+    user.save(update_fields=["is_active"])
+
+    blocked_login = anon.post(
+        "/api/v1/auth/login/",
+        {"email": "user@lockout.test", "password": "Str0ngPass!23"},
+        format="json",
+    )
+    assert blocked_login.status_code == 401
+    assert blocked_login.json()["error"]["code"] == "authentication_error"
+
+    blocked_refresh = anon.post(
+        "/api/v1/auth/refresh/",
+        {"refresh": refresh_token},
+        format="json",
+    )
+    assert blocked_refresh.status_code == 401
+    assert blocked_refresh.json()["error"]["code"] == "authentication_error"
+
+
+@pytest.mark.django_db
+def test_last_active_admin_cannot_be_demoted_or_deactivated():
+    company = Company.objects.create(name="Sole Admin Co", slug="sole-admin-co")
+    admin = _create_tenant_user(company=company, email="sole@admin.test", role=User.Role.ADMIN)
+    client = _auth_client(admin)
+
+    demote_res = client.patch(
+        f"/api/v1/users/{admin.id}/",
+        {"role": User.Role.MANAGER},
+        format="json",
+    )
+    assert demote_res.status_code == 400
+    assert demote_res.json()["error"]["code"] == "validation_error"
+
+    deact_patch = client.patch(
+        f"/api/v1/users/{admin.id}/",
+        {"is_active": False},
+        format="json",
+    )
+    assert deact_patch.status_code == 400
+
+    deact_action = client.post(f"/api/v1/users/{admin.id}/deactivate/")
+    assert deact_action.status_code == 400
+
+    admin.refresh_from_db()
+    assert admin.role == User.Role.ADMIN
+    assert admin.is_active is True
+
+
+@pytest.mark.django_db
+def test_patch_user_cannot_change_company():
+    company_a = Company.objects.create(name="Comp A", slug="comp-a")
+    company_b = Company.objects.create(name="Comp B", slug="comp-b")
+    admin_a = _create_tenant_user(company=company_a, email="admin@compa.test", role=User.Role.ADMIN)
+    staff_a = _create_tenant_user(company=company_a, email="staff@compa.test", role=User.Role.STAFF)
+
+    client = _auth_client(admin_a)
+    res = client.patch(
+        f"/api/v1/users/{staff_a.id}/",
+        {"company": company_b.id, "role": User.Role.MANAGER, "full_name": "Hacked"},
+        format="json",
+    )
+    assert res.status_code == 200
+    staff_a.refresh_from_db()
+    assert staff_a.company_id == company_a.id
+    assert staff_a.role == User.Role.MANAGER
+    assert staff_a.full_name != "Hacked"
+
+
+@pytest.mark.django_db
+def test_duplicate_email_on_signup_and_accept_invite_returns_400():
+    company = Company.objects.create(name="Dup Co", slug="dup-co")
+    _create_tenant_user(company=company, email="taken@dup.test", role=User.Role.ADMIN)
+
+    anon = APIClient()
+    dup_signup = anon.post(
+        "/api/v1/auth/signup/",
+        {
+            "company_name": "Other Co",
+            "full_name": "Dup",
+            "email": "TAKEN@dup.test",
+            "password": "ComplexPassword!99",
+        },
+        format="json",
+    )
+    assert dup_signup.status_code == 400
+    assert dup_signup.json()["error"]["code"] == "validation_error"
+
+    invite = Invitation.objects.create(
+        company=company,
+        email="taken@dup.test",
+        role=User.Role.STAFF,
+        token="dup-email-token",
+        expires_at=timezone.now() + timedelta(days=1),
+    )
+    dup_accept = anon.post(
+        "/api/v1/auth/accept-invite/",
+        {"token": invite.token, "password": "ComplexPassword!99"},
+        format="json",
+    )
+    assert dup_accept.status_code == 400
+    assert dup_accept.json()["error"]["code"] == "validation_error"
+
+
+@pytest.mark.django_db
+def test_company_settings_admin_only_and_audits_allow_negative_stock():
+    company_a = Company.objects.create(name="Settings A", slug="settings-a")
+    company_b = Company.objects.create(name="Settings B", slug="settings-b")
+    admin_a = _create_tenant_user(company=company_a, email="admin@sa.test", role=User.Role.ADMIN)
+    mgr_a = _create_tenant_user(company=company_a, email="mgr@sa.test", role=User.Role.MANAGER)
+    staff_a = _create_tenant_user(company=company_a, email="staff@sa.test", role=User.Role.STAFF)
+
+    assert _auth_client(mgr_a).get("/api/v1/company/settings/").status_code == 403
+    assert _auth_client(staff_a).get("/api/v1/company/settings/").status_code == 403
+    assert (
+        _auth_client(mgr_a)
+        .patch("/api/v1/company/settings/", {"allow_negative_stock": True}, format="json")
+        .status_code
+        == 403
+    )
+
+    admin_client = _auth_client(admin_a)
+    get_res = admin_client.get("/api/v1/company/settings/")
+    assert get_res.status_code == 200
+    assert get_res.json()["id"] == company_a.id
+    assert get_res.json()["allow_negative_stock"] is False
+
+    patch_res = admin_client.patch(
+        "/api/v1/company/settings/",
+        {"allow_negative_stock": True},
+        format="json",
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["allow_negative_stock"] is True
+
+    company_a.refresh_from_db()
+    company_b.refresh_from_db()
+    assert company_a.allow_negative_stock is True
+    assert company_b.allow_negative_stock is False
+
+    log = AuditLog.objects.get(company=company_a, action="COMPANY_SETTINGS_UPDATED")
+    assert log.actor_id == admin_a.id
+    assert log.entity_type == "Company"
+    assert log.entity_id == str(company_a.id)
+    assert log.changes == {"allow_negative_stock": {"from": False, "to": True}}
